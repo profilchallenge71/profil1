@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { Upload, Copy, Share } from "lucide-react";
-import ImageEditor from "./ImageEditor";
+import { Upload, Copy, Share, ZoomIn, ZoomOut, RotateCw } from "lucide-react";
+import Cropper, { Area } from "react-easy-crop";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
@@ -42,6 +42,12 @@ const ChallengePage = () => {
   const [votes, setVotes] = useState<Votes>({ challenger_votes: 0, challenged_votes: 0 });
   const [inviteLink, setInviteLink] = useState("");
   const [isCreator, setIsCreator] = useState(false);
+
+  // محرر الصور الجديد
+  const [crop, setCrop] = useState({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState(1);
+  const [rotation, setRotation] = useState(0);
+  const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
 
   // حساب النسبة المئوية للأصوات
   const totalVotes = votes.challenger_votes + votes.challenged_votes;
@@ -157,24 +163,89 @@ const ChallengePage = () => {
     if (file) {
       setChallengedImage(file);
       setShowImageEditor(true);
+      
+      // إنشاء معاينة للصورة
+      const reader = new FileReader();
+      reader.onload = () => {
+        setChallengedImagePreview(reader.result as string);
+      };
+      reader.readAsDataURL(file);
     }
   };
 
-  const handleImageEditorSave = (blob: Blob) => {
-    const file = new File([blob], "edited-image.png", { type: "image/png" });
-    setChallengedImage(file);
-    
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      setChallengedImagePreview(e.target?.result as string);
-    };
-    reader.readAsDataURL(file);
-    setShowImageEditor(false);
+  const onCropComplete = (croppedArea: Area, croppedAreaPixels: Area) => {
+    setCroppedAreaPixels(croppedAreaPixels);
+  };
+
+  const handleImageEditorSave = async () => {
+    if (!croppedAreaPixels || !challengedImagePreview) return;
+
+    try {
+      const image = new Image();
+      image.src = challengedImagePreview;
+
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      // تحديد أبعاد الصورة النهائية بنسبة 3:4
+      canvas.width = 300;
+      canvas.height = 400;
+
+      // حساب نسبة القطع
+      const scaleX = image.width / (image.naturalWidth || 1);
+      const scaleY = image.height / (image.naturalHeight || 1);
+      const cropX = croppedAreaPixels.x / scaleX;
+      const cropY = croppedAreaPixels.y / scaleY;
+      const cropWidth = croppedAreaPixels.width / scaleX;
+      const cropHeight = croppedAreaPixels.height / scaleY;
+
+      // تدوير الصورة
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate((rotation * Math.PI) / 180);
+      ctx.translate(-canvas.width / 2, -canvas.height / 2);
+
+      // رسم الصورة مع التكبير والتدوير
+      ctx.drawImage(
+        image,
+        cropX,
+        cropY,
+        cropWidth,
+        cropHeight,
+        0,
+        0,
+        canvas.width,
+        canvas.height
+      );
+
+      // تحويل إلى Blob
+      canvas.toBlob((blob) => {
+        if (blob) {
+          const file = new File([blob], "edited-image.png", { type: "image/png" });
+          setChallengedImage(file);
+          
+          const reader = new FileReader();
+          reader.onload = (e) => {
+            setChallengedImagePreview(e.target?.result as string);
+          };
+          reader.readAsDataURL(file);
+          setShowImageEditor(false);
+        }
+      }, 'image/png');
+    } catch (error) {
+      console.error('Error processing image:', error);
+      toast({
+        title: "خطأ",
+        description: "حدث خطأ أثناء معالجة الصورة",
+        variant: "destructive",
+      });
+    }
   };
 
   const handleImageEditorCancel = () => {
     setShowImageEditor(false);
     setChallengedImage(null);
+    setChallengedImagePreview("");
   };
 
   const uploadImageToSupabase = async (file: File): Promise<string> => {
@@ -294,15 +365,83 @@ const ChallengePage = () => {
     }
   };
 
-  if (showImageEditor && challengedImage) {
+  if (showImageEditor && challengedImagePreview) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-purple-600 via-purple-700 to-indigo-800 p-4 flex items-center justify-center">
-        <div className="max-w-md mx-auto">
-          <ImageEditor
-            imageFile={challengedImage}
-            onSave={handleImageEditorSave}
-            onCancel={handleImageEditorCancel}
-          />
+      <div className="min-h-screen bg-white p-4 flex items-center justify-center">
+        <div className="max-w-md w-full mx-auto bg-white rounded-xl shadow-lg p-4">
+          <h2 className="text-xl font-bold text-center mb-4">تحرير الصورة</h2>
+          
+          <div className="relative w-full h-96 bg-gray-100 rounded-lg overflow-hidden">
+            <Cropper
+              image={challengedImagePreview}
+              crop={crop}
+              zoom={zoom}
+              rotation={rotation}
+              aspect={3 / 4} // نسبة 3:4
+              onCropChange={setCrop}
+              onCropComplete={onCropComplete}
+              onZoomChange={setZoom}
+              onRotationChange={setRotation}
+              showGrid={false}
+              objectFit="horizontal-cover"
+            />
+          </div>
+          
+          <div className="mt-4 flex flex-col gap-4">
+            <div className="flex items-center gap-3">
+              <button 
+                onClick={() => setZoom(prev => Math.max(0.5, prev - 0.1))}
+                className="p-2 bg-gray-200 rounded-full"
+              >
+                <ZoomOut className="w-5 h-5" />
+              </button>
+              
+              <input
+                type="range"
+                min="0.5"
+                max="3"
+                step="0.1"
+                value={zoom}
+                onChange={(e) => setZoom(parseFloat(e.target.value))}
+                className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+              />
+              
+              <button 
+                onClick={() => setZoom(prev => Math.min(3, prev + 0.1))}
+                className="p-2 bg-gray-200 rounded-full"
+              >
+                <ZoomIn className="w-5 h-5" />
+              </button>
+            </div>
+            
+            <div className="flex items-center gap-3">
+              <RotateCw className="w-5 h-5" />
+              <input
+                type="range"
+                min="0"
+                max="360"
+                value={rotation}
+                onChange={(e) => setRotation(parseInt(e.target.value))}
+                className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+              />
+              <span className="text-sm w-10">{rotation}°</span>
+            </div>
+          </div>
+          
+          <div className="mt-6 flex justify-between">
+            <Button
+              onClick={handleImageEditorCancel}
+              className="bg-gray-500 hover:bg-gray-600 text-white"
+            >
+              إلغاء
+            </Button>
+            <Button
+              onClick={handleImageEditorSave}
+              className="bg-green-500 hover:bg-green-600 text-white"
+            >
+              حفظ الصورة
+            </Button>
+          </div>
         </div>
       </div>
     );
@@ -366,116 +505,28 @@ const ChallengePage = () => {
           </div>
         )}
 
-        <div className="flex flex-row items-center justify-center gap-2 md:gap-4 mb-4 md:mb-8 overflow-x-hidden">
+        <div className="flex flex-row items-center justify-center gap-2 md:gap-4 mb-4 md:mb-8">
           {/* بطاقة المتحدي (اليسار) */}
-          <Card className="bg-red-500 p-3 md:p-6 text-center border-none rounded-xl md:rounded-2xl w-[45%] min-w-[140px] max-w-[200px] aspect-[3/4] flex flex-col shadow-lg">
-            <div className="flex-1 flex flex-col">
-              <div className="w-full h-[60%] bg-white/20 rounded-xl md:rounded-2xl mx-auto mb-2 md:mb-4 flex items-center justify-center overflow-hidden">
-                <img 
-                  src={challenge.challenger_image_url} 
-                  alt={challenge.challenger_name}
-                  className="w-full h-full object-cover rounded-xl md:rounded-2xl"
-                />
-              </div>
-              <h3 className="text-white font-bold text-sm md:text-lg mb-1 md:mb-2 truncate px-1">{challenge.challenger_name}</h3>
-              
-              <div className="mt-auto">
-                <div className="bg-white/20 rounded md:rounded-lg py-1 px-2 md:py-2 md:px-4 inline-block">
-                  <span className="text-white font-bold text-xs md:text-base">
-                    {votes.challenger_votes}
-                  </span>
-                </div>
-                <div className="text-white text-xs md:text-sm mt-1 font-bold">
-                  {challengerPercentage}%
-                </div>
-                {challenge.status === 'active' && (
-                  <Button 
-                    className="bg-white/20 hover:bg-white/30 text-white border-white/30 px-1 py-1 md:px-4 md:py-2 rounded md:rounded-lg mt-1 md:mt-3 w-full text-xs md:text-sm"
-                    onClick={() => navigate(`/vote/${id}`)}
-                  >
-                    تصويت
-                  </Button>
-                )}
-              </div>
-            </div>
-          </Card>
-
-          <div className="text-3xl md:text-6xl mx-1 md:mx-2 animate-pulse">⚡</div>
-
-          {/* بطاقة المتحدى (اليمين) */}
-          <Card className={`p-3 md:p-6 text-center border-none rounded-xl md:rounded-2xl w-[45%] min-w-[140px] max-w-[200px] aspect-[3/4] flex flex-col shadow-lg ${
-            challenge.status === 'waiting' && !isCreator ? 'bg-blue-500' : 'bg-blue-500'
-          }`}>
-            {challenge.status === 'waiting' ? (
-              !isCreator ? ( // المستخدم ليس المنشئ (المدعو)
-                <div className="space-y-2 flex-1 flex flex-col">
-                  <div 
-                    className="w-full h-[60%] bg-white/20 rounded-xl md:rounded-2xl mx-auto mb-2 flex items-center justify-center cursor-pointer border-2 border-dashed border-white/50"
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    {challengedImagePreview ? (
-                      <img 
-                        src={challengedImagePreview} 
-                        alt="Preview"
-                        className="w-full h-full object-cover rounded-xl md:rounded-2xl"
-                      />
-                    ) : (
-                      <Upload className="w-8 h-8 md:w-12 md:h-12 text-white/60" />
-                    )}
-                  </div>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={handleImageUpload}
-                    className="hidden"
-                  />
-                  <Input
-                    value={challengedName}
-                    onChange={(e) => setChallengedName(e.target.value)}
-                    placeholder="اسمك"
-                    className="bg-white/10 border-white/20 text-white placeholder:text-white/50 text-center py-1 md:py-2 text-xs md:text-sm h-8 md:h-auto"
-                  />
-                  <Button
-                    onClick={handleAcceptChallenge}
-                    disabled={isUploading || !challengedName || !challengedImage}
-                    className="w-full bg-white/20 hover:bg-white/30 text-white border-white/30 py-1 md:py-2 flex items-center justify-center text-xs md:text-sm"
-                    variant="outline"
-                  >
-                    {isUploading ? "جاري القبول..." : "قبول التحدي"}
-                  </Button>
-                </div>
-              ) : ( // المستخدم هو المنشئ
-                <div className="flex flex-col items-center justify-center h-full">
-                  <div className="bg-white/20 rounded-xl md:rounded-2xl w-full h-[60%] flex items-center justify-center mb-2">
-                    <p className="text-white text-xs md:text-sm text-center px-1">في انتظار قبول التحدي</p>
-                  </div>
-                  <p className="text-white text-xs md:text-sm">شارك الرابط مع صديقك</p>
-                </div>
-              )
-            ) : (
+          <div className="w-[45%] min-w-[140px] max-w-[200px]">
+            <Card className="bg-red-500 p-3 md:p-6 text-center border-none rounded-xl md:rounded-2xl aspect-[3/4] flex flex-col shadow-lg">
               <div className="flex-1 flex flex-col">
                 <div className="w-full h-[60%] bg-white/20 rounded-xl md:rounded-2xl mx-auto mb-2 md:mb-4 flex items-center justify-center overflow-hidden">
-                  {challenge.challenged_image_url ? (
-                    <img 
-                      src={challenge.challenged_image_url} 
-                      alt={challenge.challenged_name}
-                      className="w-full h-full object-cover rounded-xl md:rounded-2xl"
-                    />
-                  ) : (
-                    <div className="text-white text-xs md:text-sm">لا توجد صورة</div>
-                  )}
+                  <img 
+                    src={challenge.challenger_image_url} 
+                    alt={challenge.challenger_name}
+                    className="w-full h-full object-cover rounded-xl md:rounded-2xl"
+                  />
                 </div>
-                <h3 className="text-white font-bold text-sm md:text-lg mb-1 md:mb-2 truncate px-1">{challenge.challenged_name || "لم يقبل بعد"}</h3>
+                <h3 className="text-white font-bold text-sm md:text-lg mb-1 md:mb-2 truncate px-1">{challenge.challenger_name}</h3>
                 
                 <div className="mt-auto">
                   <div className="bg-white/20 rounded md:rounded-lg py-1 px-2 md:py-2 md:px-4 inline-block">
                     <span className="text-white font-bold text-xs md:text-base">
-                      {votes.challenged_votes}
+                      {votes.challenger_votes}
                     </span>
                   </div>
                   <div className="text-white text-xs md:text-sm mt-1 font-bold">
-                    {challengedPercentage}%
+                    {challengerPercentage}%
                   </div>
                   {challenge.status === 'active' && (
                     <Button 
@@ -487,8 +538,103 @@ const ChallengePage = () => {
                   )}
                 </div>
               </div>
-            )}
-          </Card>
+            </Card>
+          </div>
+
+          <div className="text-3xl md:text-6xl mx-1 md:mx-2 animate-pulse">⚡</div>
+
+          {/* بطاقة المتحدى (اليمين) - نفس حجم اليسار */}
+          <div className="w-[45%] min-w-[140px] max-w-[200px]">
+            <Card className="p-3 md:p-6 text-center border-none rounded-xl md:rounded-2xl aspect-[3/4] flex flex-col shadow-lg bg-blue-500">
+              {challenge.status === 'waiting' ? (
+                !isCreator ? ( // المستخدم ليس المنشئ (المدعو)
+                  <div className="flex flex-col h-full">
+                    <div 
+                      className="w-full h-[60%] bg-white/20 rounded-xl md:rounded-2xl mx-auto mb-2 flex items-center justify-center cursor-pointer border-2 border-dashed border-white/50"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      {challengedImagePreview ? (
+                        <img 
+                          src={challengedImagePreview} 
+                          alt="Preview"
+                          className="w-full h-full object-cover rounded-xl md:rounded-2xl"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center text-white/60">
+                          <Upload className="w-8 h-8 md:w-12 md:h-12 mb-2" />
+                          <span className="text-xs">(نسبة 3:4)</span>
+                        </div>
+                      )}
+                    </div>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleImageUpload}
+                      className="hidden"
+                    />
+                    <div className="mt-auto">
+                      <Input
+                        value={challengedName}
+                        onChange={(e) => setChallengedName(e.target.value)}
+                        placeholder="اسمك"
+                        className="bg-white/10 border-white/20 text-white placeholder:text-white/50 text-center py-1 md:py-2 text-xs md:text-sm h-8 md:h-10"
+                      />
+                      <Button
+                        onClick={handleAcceptChallenge}
+                        disabled={isUploading || !challengedName || !challengedImage}
+                        className="w-full bg-white/20 hover:bg-white/30 text-white border-white/30 py-1 md:py-2 mt-2 flex items-center justify-center text-xs md:text-sm"
+                        variant="outline"
+                      >
+                        {isUploading ? "جاري القبول..." : "قبول التحدي"}
+                      </Button>
+                    </div>
+                  </div>
+                ) : ( // المستخدم هو المنشئ
+                  <div className="flex flex-col items-center justify-center h-full">
+                    <div className="bg-white/20 rounded-xl md:rounded-2xl w-full h-[60%] flex items-center justify-center mb-2">
+                      <p className="text-white text-xs md:text-sm text-center px-1">في انتظار قبول التحدي</p>
+                    </div>
+                    <p className="text-white text-xs md:text-sm">شارك الرابط مع صديقك</p>
+                  </div>
+                )
+              ) : (
+                <div className="flex-1 flex flex-col">
+                  <div className="w-full h-[60%] bg-white/20 rounded-xl md:rounded-2xl mx-auto mb-2 md:mb-4 flex items-center justify-center overflow-hidden">
+                    {challenge.challenged_image_url ? (
+                      <img 
+                        src={challenge.challenged_image_url} 
+                        alt={challenge.challenged_name}
+                        className="w-full h-full object-cover rounded-xl md:rounded-2xl"
+                      />
+                    ) : (
+                      <div className="text-white text-xs md:text-sm">لا توجد صورة</div>
+                    )}
+                  </div>
+                  <h3 className="text-white font-bold text-sm md:text-lg mb-1 md:mb-2 truncate px-1">{challenge.challenged_name || "لم يقبل بعد"}</h3>
+                  
+                  <div className="mt-auto">
+                    <div className="bg-white/20 rounded md:rounded-lg py-1 px-2 md:py-2 md:px-4 inline-block">
+                      <span className="text-white font-bold text-xs md:text-base">
+                        {votes.challenged_votes}
+                      </span>
+                    </div>
+                    <div className="text-white text-xs md:text-sm mt-1 font-bold">
+                      {challengedPercentage}%
+                    </div>
+                    {challenge.status === 'active' && (
+                      <Button 
+                        className="bg-white/20 hover:bg-white/30 text-white border-white/30 px-1 py-1 md:px-4 md:py-2 rounded md:rounded-lg mt-1 md:mt-3 w-full text-xs md:text-sm"
+                        onClick={() => navigate(`/vote/${id}`)}
+                      >
+                        تصويت
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </Card>
+          </div>
         </div>
 
         {challenge.status === 'active' && (
